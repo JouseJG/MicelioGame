@@ -35,7 +35,7 @@ const escapeHtml = (value = '') => String(value).replace(/[&<>"']/g, (char) => (
 function renderLanding(message = '') {
   app.innerHTML = `
     <main class="landing-shell">
-      <header class="topbar"><a class="wordmark" href="/" aria-label="Micelio inicio"><img class="brand-mushroom" src="/mushroom.svg" alt="" /> micelio<span class="wordmark-dot">.</span></a><span class="top-note"><span class="online-dot"></span> JUEGO ONLINE · 1 VS 1</span>${languageControl()}</header>
+      <header class="topbar"><a class="wordmark" href="/" aria-label="Micelio inicio"><img class="brand-mushroom" src="/mushroom.svg" alt="" /> micelio<span class="wordmark-dot">.</span></a>${languageControl()}</header>
       <section class="hero-panel">
         <div class="hero-copy"><span class="eyebrow"><span class="eyebrow-line"></span> UN BOSQUE. DOS COLONIAS.</span><h1>Todo empieza<br />bajo la <em>superficie.</em></h1><p class="hero-description">Extiende tu micelio, encuentra nutrientes y conquista el bosque antes que tu rival. Sin turnos. Cada decisión cuenta.</p><div class="hero-points"><span><b>01</b> Expándete en red</span><span><b>02</b> Reclama nutrientes</span><span><b>03</b> Alcanza 18 puntos</span></div></div>
         <div class="hero-art" aria-hidden="true"><div class="sun-halo"></div><div class="cap cap-one"></div><div class="cap cap-two"></div><div class="cap cap-three"></div><div class="stem stem-one"></div><div class="stem stem-two"></div><div class="stem stem-three"></div><div class="mycelium-lines"></div><span class="art-label label-one">SUELO FÉRTIL</span><span class="art-label label-two">MICELIO ACTIVO</span><span class="art-coordinate">42° N · BOSQUE VIVO</span></div>
