@@ -34,6 +34,15 @@
 .board-cell.attackable-cell{outline:2px dashed #c77b59;outline-offset:1px;z-index:1;animation:attack-pulse 1.8s ease-in-out infinite}
 .board-cell.under-attack-cell{outline:2px solid #d45e4e;outline-offset:1px;z-index:2;animation:defend-pulse 1s ease-in-out infinite}
 .board-cell:focus-visible{z-index:5;outline:3px solid #354c36;outline-offset:2px}
+.board-cell.nutrient-zone{border:2px solid #dfb846!important;box-shadow:inset 0 0 0 2px #fff3,0 0 0 1px #805a1c66!important}
+.board-cell.nutrient-zone .nutrient-mark{display:grid;place-items:center;width:68%;height:68%;border:1px solid #f7dc8a;border-radius:50%;background:#fff1b7;color:#80570b;font-size:clamp(9px,1.1vw,13px);line-height:1;text-shadow:none;box-shadow:0 0 0 1px #8c661d,0 0 9px #ffe58b}
+.board-cell.nutrient-zone.owned-by-1 .nutrient-mark,.board-cell.nutrient-zone.owned-by-2 .nutrient-mark{background:#ffed9f;color:#704900}
+.nutrient-goal{display:grid;grid-template-columns:1fr auto;gap:5px 8px;margin-top:10px;padding:9px 10px;border:1px solid #e6d39a;background:#fbf6e5}
+.nutrient-goal>span{font:8px var(--mono);letter-spacing:.5px;color:#846321}
+.nutrient-goal>strong{font-size:9px;color:#674d19}
+.nutrient-goal-track{grid-column:1/3;height:5px;border-radius:4px;background:#e8dfc7;overflow:hidden}
+.nutrient-goal-track i{display:block;height:100%;border-radius:4px;background:linear-gradient(90deg,#c59b3e,#efd275);transition:width .25s ease}
+.nutrient-goal>small{grid-column:1/3;font-size:8px;color:#8b7b56}
 .board-cell.contested-cell{border:2px dashed #e1a16e;background-image:repeating-linear-gradient(135deg,#fff1e05c 0 4px,transparent 4px 8px);box-shadow:inset 0 0 0 1px #fff8}
 .board-cell.contested-cell.owned-by-1{background-color:#718d6b}
 .board-cell.contested-cell.owned-by-2{background-color:#bc8265}

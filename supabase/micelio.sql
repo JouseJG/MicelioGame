@@ -66,6 +66,21 @@ returns jsonb language sql stable security definer set search_path = public, pg_
   ) from public.micelio_rooms r where r.code = upper(p_code)
 $$;
 
+-- Gana al infectar la base rival, o al controlar 18 casillas y al menos 7 de 17 nutrientes (40%).
+create or replace function public.micelio_winner(p_board jsonb)
+returns integer language sql immutable set search_path = public, pg_temp as $$
+  select case
+    when p_board ->> '1,4' = '2' then 2
+    when p_board ->> '7,4' = '1' then 1
+    when count(*) filter (where value = '1') >= 18
+      and count(*) filter (where value = '1' and key = any(array['4,1','2,2','6,2','3,3','5,3','2,4','3,4','4,3','4,4','4,5','5,4','6,4','3,5','5,5','2,6','6,6','4,7'])) >= 7 then 1
+    when count(*) filter (where value = '2') >= 18
+      and count(*) filter (where value = '2' and key = any(array['4,1','2,2','6,2','3,3','5,3','2,4','3,4','4,3','4,4','4,5','5,4','6,4','3,5','5,5','2,6','6,6','4,7'])) >= 7 then 2
+    else null
+  end
+  from jsonb_each_text(coalesce(p_board, '{}'::jsonb)) as cell(key, value)
+$$;
+
 create or replace function public.micelio_create_room(p_name text)
 returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
 declare
@@ -159,7 +174,6 @@ declare
   v_cell text;
   v_board jsonb;
   v_adjacent boolean;
-  v_score integer;
   v_winner integer;
   v_nutrient boolean;
   v_attack boolean;
@@ -185,14 +199,7 @@ begin
     end if;
   end loop;
 
-  select case
-    when v_board ->> '1,4' = '2' then 2
-    when v_board ->> '7,4' = '1' then 1
-    when count(*) filter (where value = '1') >= 18 then 1
-    when count(*) filter (where value = '2') >= 18 then 2
-    else null
-  end into v_winner
-  from jsonb_each_text(v_board);
+  v_winner := public.micelio_winner(v_board);
   if v_winner is not null then
     update public.micelio_rooms set board = v_board, invasions = v_invasions, winner = v_winner, status = 'finished'
     where code = v_room.code;
@@ -240,13 +247,7 @@ begin
     if v_nutrient then v_spores[v_seat] := least(10, v_spores[v_seat] + 2); end if;
     v_board := v_board || jsonb_build_object(v_cell, v_seat);
   end if;
-  select count(*) into v_score from jsonb_each_text(v_board) as cell(key, value) where value = v_seat::text;
-  v_winner := case
-    when v_board ->> '1,4' = '2' then 2
-    when v_board ->> '7,4' = '1' then 1
-    when v_score >= 18 then v_seat
-    else null
-  end;
+  v_winner := public.micelio_winner(v_board);
 
   update public.micelio_rooms set
     board = v_board,
@@ -364,14 +365,7 @@ begin
     end if;
   end if;
 
-  select case
-    when v_board ->> '1,4' = '2' then 2
-    when v_board ->> '7,4' = '1' then 1
-    when count(*) filter (where value = '1') >= 18 then 1
-    when count(*) filter (where value = '2') >= 18 then 2
-    else null
-  end into v_winner
-  from jsonb_each_text(v_board);
+  v_winner := public.micelio_winner(v_board);
   update public.micelio_rooms set
     board = v_board,
     invasions = v_invasions,
@@ -409,14 +403,7 @@ begin
     end if;
   end loop;
   if not v_changed then return public.micelio_public_state(v_room.code); end if;
-  select case
-    when v_board ->> '1,4' = '2' then 2
-    when v_board ->> '7,4' = '1' then 1
-    when count(*) filter (where value = '1') >= 18 then 1
-    when count(*) filter (where value = '2') >= 18 then 2
-    else null
-  end into v_winner
-  from jsonb_each_text(v_board);
+  v_winner := public.micelio_winner(v_board);
   update public.micelio_rooms set
     board = v_board,
     invasions = v_invasions,
@@ -428,6 +415,7 @@ end
 $$;
 
 revoke all on function public.micelio_public_state(text) from public, anon, authenticated;
+revoke all on function public.micelio_winner(jsonb) from public, anon, authenticated;
 revoke all on function public.micelio_create_room(text) from public;
 revoke all on function public.micelio_create_ai_room(text) from public;
 revoke all on function public.micelio_join_room(text, text) from public;
