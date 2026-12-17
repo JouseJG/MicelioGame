@@ -1,3 +1,4 @@
+import { languageControl, localizeApp, setLanguage, translateText } from './i18n.js'
 import './style.css'
 
 const app = document.querySelector('#app')
@@ -34,7 +35,7 @@ const escapeHtml = (value = '') => String(value).replace(/[&<>"']/g, (char) => (
 function renderLanding(message = '') {
   app.innerHTML = `
     <main class="landing-shell">
-      <header class="topbar"><a class="wordmark" href="/" aria-label="Micelio inicio"><span class="brand-mark">✳</span> micelio<span class="wordmark-dot">.</span></a><span class="top-note"><span class="online-dot"></span> JUEGO ONLINE · 1 VS 1</span></header>
+      <header class="topbar"><a class="wordmark" href="/" aria-label="Micelio inicio"><img class="brand-mushroom" src="/mushroom.svg" alt="" /> micelio<span class="wordmark-dot">.</span></a><span class="top-note"><span class="online-dot"></span> JUEGO ONLINE · 1 VS 1</span>${languageControl()}</header>
       <section class="hero-panel">
         <div class="hero-copy"><span class="eyebrow"><span class="eyebrow-line"></span> UN BOSQUE. DOS COLONIAS.</span><h1>Todo empieza<br />bajo la <em>superficie.</em></h1><p class="hero-description">Extiende tu micelio, encuentra nutrientes y conquista el bosque antes que tu rival. Sin turnos. Cada decisión cuenta.</p><div class="hero-points"><span><b>01</b> Expándete en red</span><span><b>02</b> Reclama nutrientes</span><span><b>03</b> Alcanza 18 puntos</span></div></div>
         <div class="hero-art" aria-hidden="true"><div class="sun-halo"></div><div class="cap cap-one"></div><div class="cap cap-two"></div><div class="cap cap-three"></div><div class="stem stem-one"></div><div class="stem stem-two"></div><div class="stem stem-three"></div><div class="mycelium-lines"></div><span class="art-label label-one">SUELO FÉRTIL</span><span class="art-label label-two">MICELIO ACTIVO</span><span class="art-coordinate">42° N · BOSQUE VIVO</span></div>
@@ -44,6 +45,8 @@ function renderLanding(message = '') {
       <div id="toast" class="toast ${message ? 'visible' : ''}" role="status">${escapeHtml(message)}</div>
       ${!supabaseUrl || !supabaseKey ? '<aside class="config-banner">Falta configurar VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY en .env.local.</aside>' : ''}
     </main>`
+  localizeApp(app)
+  bindLanguageSelector()
   document.querySelector('#create-room').addEventListener('click', () => createRoom(document.querySelector('#create-name').value))
   document.querySelector('#create-ai-room').addEventListener('click', () => createAiRoom(document.querySelector('#create-name').value))
   document.querySelector('#join-room').addEventListener('click', () => joinRoom(document.querySelector('#join-name').value, document.querySelector('#join-code').value))
@@ -150,7 +153,7 @@ function renderGame() {
       : `${winnerName} ha llegado antes a ${WIN_SCORE} territorios. La próxima partida puede ser tuya.`
 
   app.innerHTML = `
-    <main class="game-shell"><header class="game-header"><a class="wordmark" href="#" id="home-link"><span class="brand-mark">✳</span> micelio<span class="wordmark-dot">.</span></a><div class="room-chip"><span class="online-dot"></span> SALA <strong>${escapeHtml(roomSession.code)}</strong><button id="copy-code" aria-label="Copiar código">COPIAR</button></div><button id="leave-game" class="leave-button">Salir <span>↗</span></button></header>
+    <main class="game-shell"><header class="game-header"><a class="wordmark" href="#" id="home-link"><img class="brand-mushroom" src="/mushroom.svg" alt="" /> micelio<span class="wordmark-dot">.</span></a><div class="room-chip"><span class="online-dot"></span> SALA <strong>${escapeHtml(roomSession.code)}</strong><button id="copy-code" aria-label="Copiar código">COPIAR</button></div>${languageControl()}<button id="leave-game" class="leave-button">Salir <span>↗</span></button></header>
     <section class="game-layout"><aside class="game-sidebar"><div class="game-overline">BOSQUE EN TIEMPO REAL <span class="live-badge"><i></i> <span id="realtime-status">${game.mode === 'ai' ? 'VS IA' : realtimeStatusLabel()}</span></span></div><h1>La red<br /><em>subterránea.</em></h1><p class="game-intro">Conquista 18 casillas o invade el hongo rival. Tendrá 8 segundos para defenderse; si el contador llega a 0, ganas.</p><div class="scoreboard"><div class="player-card ${mySeat === 1 ? 'player-moss' : 'player-coral'}"><span class="player-symbol">${mySeat === 1 ? '✳' : '✣'}</span><div class="player-info"><strong>${escapeHtml(me?.name || 'Tú')}</strong><small>Tu colonia</small></div><strong class="player-score">${myScore}<small> pts</small></strong></div><div class="score-divider"><span>VS</span><i></i><i></i><i></i></div><div class="player-card ${opponentSeat === 1 ? 'player-moss' : 'player-coral'}"><span class="player-symbol">${opponent ? (opponentSeat === 1 ? '✳' : '✣') : '◌'}</span><div class="player-info"><strong>${escapeHtml(opponent?.name || 'Esperando rival…')}</strong><small>${game.mode === 'ai' ? 'Inteligencia del bosque' : opponent ? 'Colonia rival' : 'Comparte el código para jugar'}</small></div><strong class="player-score">${opponentScore}<small> pts</small></strong></div></div>
     <div class="spore-panel"><div><span>ESPORAS DISPONIBLES</span><strong id="spore-count">${getSpores(mySeat)}</strong></div><div class="spore-icon">✳</div><small id="spore-income">+${getSporeIncome(mySeat)} esporas cada ${RESOURCE_INTERVAL}s · ${countOwnedNutrients(mySeat)} nutrientes bajo tu control</small></div><div class="goal-panel"><div class="goal-heading"><span>OBJETIVO</span><strong>${remaining} pts para ganar</strong></div><div class="goal-track"><span style="width:${Math.min(100, Math.max(myScore, opponentScore) / WIN_SCORE * 100)}%"></span></div><small>18 territorios + ${NUTRIENT_WIN_REQUIRED} zonas de nutrientes, o infecta el hongo</small></div>
     <div class="game-status"><span class="status-pulse"></span><div><strong>${statusText}</strong><small>${game.status === 'waiting' ? 'La partida empieza cuando se una alguien.' : game.status === 'finished' ? (game.winner === mySeat ? '¡Tu colonia ha conquistado el bosque!' : 'Tu rival ha conquistado el bosque.') : 'La red crece en tiempo real.'}</small></div></div><button id="new-game" class="text-button">← Volver al inicio</button></aside>
@@ -168,6 +171,8 @@ function renderGame() {
   if (goalPanel) {
     goalPanel.insertAdjacentHTML('beforeend', `<div class="nutrient-goal"><span>✦ ZONAS DE NUTRIENTES</span><strong>${myNutrients}/${NUTRIENT_WIN_REQUIRED} controladas</strong><div class="nutrient-goal-track"><i style="width:${Math.min(100, myNutrients / NUTRIENT_WIN_REQUIRED * 100)}%"></i></div><small>${NUTRIENT_WIN_PERCENT}% del total para desbloquear la victoria territorial</small></div>`)
   }
+  localizeApp(app)
+  bindLanguageSelector()
   document.querySelector('#home-link').addEventListener('click', (event) => { event.preventDefault(); goHome() })
   document.querySelector('#leave-game').addEventListener('click', goHome)
   document.querySelector('#new-game').addEventListener('click', goHome)
@@ -260,7 +265,7 @@ async function claimCell(x, y) {
   if (getSpores(seat) < cost) return showToast(isAttack ? 'Lanzar una invasión cuesta 3 esporas.' : isDefense ? 'Defender el micelio cuesta 2 esporas.' : 'Necesitas una espora para expandirte.')
   busy = true
   const hint = document.querySelector('#action-hint')
-  if (hint) hint.textContent = isAttack && ['1,4', '7,4'].includes(key) ? '¡Hongo enemigo invadido! Si no lo defiende antes de 0, ganas.' : isAttack ? 'Zona disputada: el rival tiene 8 segundos para defenderse.' : isDefense ? '¡Defensa exitosa! El micelio invasor ha sido expulsado.' : 'El micelio está creciendo…'
+  if (hint) hint.textContent = translateText(isAttack && ['1,4', '7,4'].includes(key) ? '¡Hongo enemigo invadido! Si no lo defiende antes de 0, ganas.' : isAttack ? 'Zona disputada: el rival tiene 8 segundos para defenderse.' : isDefense ? '¡Defensa exitosa! El micelio invasor ha sido expulsado.' : 'El micelio está creciendo…')
   try {
     game = await rpc('micelio_claim_cell', { p_code: roomSession.code, p_key: roomSession.playerKey, p_x: x, p_y: y })
     renderGame()
@@ -281,7 +286,7 @@ function realtimeStatusLabel() {
 
 function updateRealtimeBadge() {
   const badge = document.querySelector('#realtime-status')
-  if (badge && game?.mode !== 'ai') badge.textContent = realtimeStatusLabel()
+  if (badge && game?.mode !== 'ai') badge.textContent = translateText(realtimeStatusLabel())
 }
 
 function setRealtimeStatus(status) {
@@ -396,7 +401,7 @@ function updateClock() {
   const element = document.querySelector('#spore-count')
   if (element) element.textContent = getSpores(Number(roomSession.seat))
   const income = document.querySelector('#spore-income')
-  if (income) income.textContent = `+${getSporeIncome(Number(roomSession.seat))} esporas cada ${RESOURCE_INTERVAL}s · ${countOwnedNutrients(Number(roomSession.seat))} nutrientes bajo tu control`
+  if (income) income.textContent = translateText(`+${getSporeIncome(Number(roomSession.seat))} esporas cada ${RESOURCE_INTERVAL}s · ${countOwnedNutrients(Number(roomSession.seat))} nutrientes bajo tu control`)
   document.querySelectorAll('[data-expires]').forEach((timer) => {
     const clock = timer.querySelector('.invasion-clock')
     if (!clock) return
@@ -450,6 +455,14 @@ async function copyCode() {
   catch { showToast(`Código de sala: ${roomSession.code}`) }
 }
 
+function bindLanguageSelector() {
+  document.querySelector('#language-select')?.addEventListener('change', (event) => {
+    setLanguage(event.target.value)
+    if (game && roomSession) renderGame()
+    else renderLanding()
+  })
+}
+
 function goHome() {
   socketGeneration += 1
   window.clearTimeout(reconnectTimer)
@@ -479,7 +492,7 @@ async function withBusy(selector, action) {
 function showToast(message) {
   const toast = document.querySelector('#toast')
   if (!toast) return
-  toast.textContent = message
+  toast.textContent = translateText(message)
   toast.classList.add('visible')
   window.clearTimeout(showToast.timeout)
   showToast.timeout = window.setTimeout(() => toast.classList.remove('visible'), 3200)

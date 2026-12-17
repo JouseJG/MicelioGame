@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title id="title">Micelio mushroom</title>
+  <path d="M8 28C9.5 15 19 7 32 7s22.5 8 24 21c.4 3-1.6 5-4.5 5H12.5C9.6 33 7.6 31 8 28Z" fill="#b87555" stroke="#85543f" stroke-width="2.5"/>
+  <path d="M21 32h22l-2.5 23c-.2 2-1.8 3.5-3.8 3.5h-9.4c-2 0-3.6-1.5-3.8-3.5L21 32Z" fill="#eee5ca" stroke="#c5b99b" stroke-width="2.5"/>
+  <path d="M20 24c2-7 7-11 13-12M39 15c4 2 7 5 8 9" fill="none" stroke="#e9c2a5" stroke-linecap="round" stroke-width="3"/>
+  <circle cx="25" cy="21" r="2" fill="#f2d6bd"/><circle cx="40" cy="25" r="1.7" fill="#f2d6bd"/>
+</svg>
