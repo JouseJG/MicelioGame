@@ -21,6 +21,7 @@ let socketGeneration = 0
 let realtimeStatus = 'connecting'
 let busy = false
 let refreshInFlight = false
+let aiTickInFlight = false
 let resolveInvasionsInFlight = false
 let lastResolveAttempt = 0
 
@@ -129,14 +130,20 @@ function renderGame() {
   const remaining = Math.max(0, WIN_SCORE - Math.max(myScore, opponentScore))
   const statusText = game.status === 'finished' ? 'PARTIDA FINALIZADA' : game.status === 'playing' ? 'COLONIA ACTIVA' : 'ESPERANDO RIVAL'
   const winnerName = game.players?.[game.winner]?.name || 'El bosque'
-  const finishTitle = Number(game.winner) === mySeat ? '¡Has conquistado el claro!' : 'El rival se queda el bosque'
-  const finishDescription = Number(game.winner) === mySeat
-    ? 'Tu red ha conectado suficientes territorios. ¡Victoria para tu colonia!'
-    : `${winnerName} ha llegado antes a ${WIN_SCORE} territorios. La próxima partida puede ser tuya.`
+  const enemyBaseKey = mySeat === 1 ? '7,4' : '1,4'
+  const ownBaseKey = mySeat === 1 ? '1,4' : '7,4'
+  const baseVictory = Number(game.board?.[enemyBaseKey]) === mySeat || Number(game.board?.[ownBaseKey]) === opponentSeat
+  const finishTitle = baseVictory
+    ? Number(game.winner) === mySeat ? '¡Has infectado el hongo rival!' : '¡Han infectado tu hongo!'
+    : Number(game.winner) === mySeat ? '¡Has conquistado el claro!' : 'El rival se queda el bosque'
+  const finishDescription = baseVictory
+    ? Number(game.winner) === mySeat ? 'La infección llegó hasta el hongo enemigo. Victoria para tu colonia.' : `${winnerName} ha infectado tu hongo y conquistado la colonia.`
+    : Number(game.winner) === mySeat ? 'Tu red ha conectado suficientes territorios. ¡Victoria para tu colonia!'
+      : `${winnerName} ha llegado antes a ${WIN_SCORE} territorios. La próxima partida puede ser tuya.`
 
   app.innerHTML = `
     <main class="game-shell"><header class="game-header"><a class="wordmark" href="#" id="home-link"><span class="brand-mark">✳</span> micelio<span class="wordmark-dot">.</span></a><div class="room-chip"><span class="online-dot"></span> SALA <strong>${escapeHtml(roomSession.code)}</strong><button id="copy-code" aria-label="Copiar código">COPIAR</button></div><button id="leave-game" class="leave-button">Salir <span>↗</span></button></header>
-    <section class="game-layout"><aside class="game-sidebar"><div class="game-overline">BOSQUE EN TIEMPO REAL <span class="live-badge"><i></i> <span id="realtime-status">${game.mode === 'ai' ? 'VS IA' : realtimeStatusLabel()}</span></span></div><h1>La red<br /><em>subterránea.</em></h1><p class="game-intro">Conquista 18 casillas. Los nutrientes ✦ generan esporas. Ataca el borde rival: tendrá 8 segundos para defender su micelio.</p><div class="scoreboard"><div class="player-card ${mySeat === 1 ? 'player-moss' : 'player-coral'}"><span class="player-symbol">${mySeat === 1 ? '✳' : '✣'}</span><div class="player-info"><strong>${escapeHtml(me?.name || 'Tú')}</strong><small>Tu colonia</small></div><strong class="player-score">${myScore}<small> pts</small></strong></div><div class="score-divider"><span>VS</span><i></i><i></i><i></i></div><div class="player-card ${opponentSeat === 1 ? 'player-moss' : 'player-coral'}"><span class="player-symbol">${opponent ? (opponentSeat === 1 ? '✳' : '✣') : '◌'}</span><div class="player-info"><strong>${escapeHtml(opponent?.name || 'Esperando rival…')}</strong><small>${game.mode === 'ai' ? 'Inteligencia del bosque' : opponent ? 'Colonia rival' : 'Comparte el código para jugar'}</small></div><strong class="player-score">${opponentScore}<small> pts</small></strong></div></div>
+    <section class="game-layout"><aside class="game-sidebar"><div class="game-overline">BOSQUE EN TIEMPO REAL <span class="live-badge"><i></i> <span id="realtime-status">${game.mode === 'ai' ? 'VS IA' : realtimeStatusLabel()}</span></span></div><h1>La red<br /><em>subterránea.</em></h1><p class="game-intro">Conquista 18 casillas o invade el hongo rival. Tendrá 8 segundos para defenderse; si el contador llega a 0, ganas.</p><div class="scoreboard"><div class="player-card ${mySeat === 1 ? 'player-moss' : 'player-coral'}"><span class="player-symbol">${mySeat === 1 ? '✳' : '✣'}</span><div class="player-info"><strong>${escapeHtml(me?.name || 'Tú')}</strong><small>Tu colonia</small></div><strong class="player-score">${myScore}<small> pts</small></strong></div><div class="score-divider"><span>VS</span><i></i><i></i><i></i></div><div class="player-card ${opponentSeat === 1 ? 'player-moss' : 'player-coral'}"><span class="player-symbol">${opponent ? (opponentSeat === 1 ? '✳' : '✣') : '◌'}</span><div class="player-info"><strong>${escapeHtml(opponent?.name || 'Esperando rival…')}</strong><small>${game.mode === 'ai' ? 'Inteligencia del bosque' : opponent ? 'Colonia rival' : 'Comparte el código para jugar'}</small></div><strong class="player-score">${opponentScore}<small> pts</small></strong></div></div>
     <div class="spore-panel"><div><span>ESPORAS DISPONIBLES</span><strong id="spore-count">${getSpores(mySeat)}</strong></div><div class="spore-icon">✳</div><small id="spore-income">+${getSporeIncome(mySeat)} esporas cada ${RESOURCE_INTERVAL}s · ${countOwnedNutrients(mySeat)} nutrientes bajo tu control</small></div><div class="goal-panel"><div class="goal-heading"><span>OBJETIVO</span><strong>${remaining} pts para ganar</strong></div><div class="goal-track"><span style="width:${Math.min(100, Math.max(myScore, opponentScore) / WIN_SCORE * 100)}%"></span></div><small>Alcanza ${WIN_SCORE} puntos de territorio</small></div>
     <div class="game-status"><span class="status-pulse"></span><div><strong>${statusText}</strong><small>${game.status === 'waiting' ? 'La partida empieza cuando se una alguien.' : game.status === 'finished' ? (game.winner === mySeat ? '¡Tu colonia ha conquistado el bosque!' : 'Tu rival ha conquistado el bosque.') : 'La red crece en tiempo real.'}</small></div></div><button id="new-game" class="text-button">← Volver al inicio</button></aside>
     <section class="board-section"><div class="board-topline"><div><span class="section-overline">EL CLARO</span><h2>Territorio <span>·</span> 09 × 09</h2></div><div class="board-weather"><span>☼</span><div><strong>Suelo húmedo</strong><small>Condiciones óptimas</small></div></div></div><div class="board-frame"><div class="board-coordinates top-coordinates">${Array.from({ length: BOARD_SIZE }, (_, i) => `<span>${String.fromCharCode(65 + i)}</span>`).join('')}</div><div class="board-with-numbers"><div class="board-coordinates side-coordinates">${Array.from({ length: BOARD_SIZE }, (_, i) => `<span>${i + 1}</span>`).join('')}</div><div class="game-board" role="grid" aria-label="Tablero de juego">${renderBoard(mySeat)}</div></div><div class="board-legend"><span><i class="legend-moss"></i> Tu micelio</span><span><i class="legend-coral"></i> Rival</span><span><i class="legend-attack"></i> Atacable · 3 esporas</span><span><i class="legend-defend"></i> Bajo ataque · defiende por 2</span></div></div><div class="board-bottom"><div class="turn-marker"><span class="turn-icon">↗</span><span id="action-hint">${game.status === 'waiting' ? 'Comparte el código de sala con tu rival.' : 'Coloca junto a tu red, ataca el borde rival o defiende tu territorio.'}</span></div><span class="remaining-tag">${remaining} <span>puntos restantes</span></span></div></section></section><footer class="game-footer"><span>MICELIO <i>·</i> EL BOSQUE ESTÁ VIVO</span><span>EXPANDE. CONECTA. FLORECE.</span></footer><div id="toast" class="toast" role="status"></div>${game.status === 'finished' ? `<section class="finish-overlay" role="dialog" aria-modal="true" aria-labelledby="finish-title"><div class="finish-card"><span class="finish-sigil">${Number(game.winner) === mySeat ? '✳' : '✣'}</span><span class="finish-kicker">EL CLARO YA TIENE DUEÑO</span><h2 id="finish-title">${finishTitle}</h2><p>${finishDescription}</p><div class="finish-score"><div><small>${escapeHtml(me?.name || 'Tú')}</small><strong>${myScore}</strong></div><span>—</span><div><small>${escapeHtml(opponent?.name || 'Rival')}</small><strong>${opponentScore}</strong></div></div><button id="finish-home" class="primary-button">Volver al menú <span>↗</span></button></div></section>` : ''}</main>`
@@ -144,8 +151,11 @@ function renderGame() {
   const legend = document.querySelector('.board-legend')
   if (legend) {
     legend.innerHTML = '<span><i class="legend-base">🍄</i> Hongo: inicio de colonia</span><span><i class="legend-moss"></i> Tu micelio: red conectada</span><span><i class="legend-coral"></i> Micelio rival</span><span><i class="legend-nutrient">✦</i> Nutriente: +2 esporas</span>'
-    legend.insertAdjacentHTML('afterend', '<div class="action-guide" aria-label="Acciones y costes"><div><b class="guide-expand">＋ 1</b><span><strong>Expandir</strong><small>Casilla vacía junto a tu red</small></span></div><div><b class="guide-attack">⚔ 3</b><span><strong>Atacar</strong><small>Borde rival conectado · 8 s para defender</small></span></div><div><b class="guide-defend">🛡 2</b><span><strong>Defender</strong><small>Tu casilla invadida antes de 0</small></span></div></div>')
+      legend.insertAdjacentHTML('afterend', '<div class="action-guide" aria-label="Acciones y costes"><div><b class="guide-expand">＋ 1</b><span><strong>Expandir</strong><small>Casilla vacía junto a tu red</small></span></div><div><b class="guide-attack">⚔ 3</b><span><strong>Atacar</strong><small>Zona disputada; invade el hongo para ganar</small></span></div><div><b class="guide-defend">🛡 2</b><span><strong>Defender</strong><small>Protege la casilla antes de 0</small></span></div></div>')
+    document.querySelector('.action-guide')?.insertAdjacentHTML('afterend', renderInvasionStatus(mySeat))
   }
+  const intro = document.querySelector('.game-intro')
+  if (intro) intro.textContent = `Gana con 18 territorios o infectando el hongo rival. La casilla invadida se marca en rojo: defiéndela por 2 esporas antes de que llegue a 0.${game.mode === 'ai' ? ' La IA juega por su cuenta.' : ''}`
   document.querySelector('#home-link').addEventListener('click', (event) => { event.preventDefault(); goHome() })
   document.querySelector('#leave-game').addEventListener('click', goHome)
   document.querySelector('#new-game').addEventListener('click', goHome)
@@ -167,22 +177,42 @@ function renderBoard(mySeat) {
     const nutrient = nutrientCells.has(key)
     const baseSeat = key === '1,4' ? 1 : key === '7,4' ? 2 : null
     const invasion = game.invasions?.[key]
-    const attackable = playing && owner && owner !== mySeat && !invasion && !['1,4', '7,4'].includes(key) && hasOwnedNeighbor(board, x, y, mySeat)
+    const attackable = playing && owner && owner !== mySeat && !invasion && hasOwnedNeighbor(board, x, y, mySeat)
     const defendable = playing && owner === mySeat && Number(invasion?.attacker) !== mySeat && Boolean(invasion) 
+    const invasionLaunched = Boolean(invasion) && Number(invasion.attacker) === mySeat
     const adjacent = playing && !owner && hasOwnedNeighbor(board, x, y, mySeat)
     const links = owner ? [[x, y - 1, 'north'], [x + 1, y, 'east'], [x, y + 1, 'south'], [x - 1, y, 'west']]
       .filter(([nx, ny]) => board[`${nx},${ny}`] === owner)
       .map(([, , direction]) => `<i class="link-${direction}"></i>`).join('') : ''
-    const classes = ['board-cell', nutrient ? 'nutrient-cell' : '', owner ? `owned-by-${owner}` : '', owner === mySeat ? 'my-cell' : '', adjacent || attackable || defendable ? 'expandable' : '', attackable ? 'attackable-cell' : '', defendable ? 'under-attack-cell' : '', baseSeat ? 'base-cell' : ''].filter(Boolean).join(' ')
+    const classes = ['board-cell', nutrient ? 'nutrient-cell' : '', owner ? `owned-by-${owner}` : '', owner === mySeat ? 'my-cell' : '', adjacent || attackable || defendable ? 'expandable' : '', attackable ? 'attackable-cell contested-cell' : '', defendable ? 'under-attack-cell incoming-invasion' : '', invasionLaunched ? 'outgoing-invasion' : '', baseSeat ? 'base-cell' : '', baseSeat && (defendable || invasionLaunched) ? 'base-under-attack' : ''].filter(Boolean).join(' ')
     const content = baseSeat ? '<span class="base-mushroom" aria-hidden="true">🍄</span>'
       : owner ? `<span class="mycelium-links" aria-hidden="true">${links}</span>${nutrient ? '<span class="nutrient-mark">✦</span>' : '<span class="mycelium-node" aria-hidden="true"></span>'}`
         : nutrient ? '<span class="nutrient-mark">✦</span>' : ''
-    const action = defendable ? '<span class="cell-action action-defend" aria-hidden="true">🛡2</span>' : attackable ? '<span class="cell-action action-attack" aria-hidden="true">⚔3</span>' : adjacent ? '<span class="cell-action action-expand" aria-hidden="true">＋1</span>' : ''
-    const countdown = invasion ? `<span class="invasion-countdown" data-expires="${Date.parse(invasion.expires_at)}">8</span>` : ''
-    const label = baseSeat ? `${baseSeat === mySeat ? 'Tu hongo, inicio de tu colonia' : 'Hongo rival, inicio de su colonia'}` : defendable ? `Defender esta casilla por 2 esporas antes de que termine la invasión; quedan ${invasionSeconds(invasion)} segundos` : attackable ? 'Atacar esta casilla rival por 3 esporas; si no defiende en 8 segundos, la conquistarás' : adjacent ? `Expandir tu micelio a esta casilla por 1 espora${nutrient ? ', reclamar el nutriente da 2 esporas extra' : ''}` : owner ? `${owner === mySeat ? 'Tu micelio, conectado a tu red' : 'Micelio rival'}, ${nutrient ? 'nutriente' : 'territorio'}` : `${nutrient ? 'Nutriente, al colonizar da 2 esporas' : 'Casilla vacía'}`
-    const title = adjacent ? 'Expandir · cuesta 1 espora' : attackable ? 'Atacar · cuesta 3 esporas · 8 s para defender' : defendable ? 'Defender · cuesta 2 esporas · antes de 0' : label
+    const action = defendable ? '<span class="cell-action action-defend" aria-hidden="true">🛡2</span>' : attackable ? `<span class="cell-action action-attack" aria-hidden="true">${baseSeat ? '🍄⚔3' : '⚔3'}</span>` : adjacent ? '<span class="cell-action action-expand" aria-hidden="true">＋1</span>' : ''
+    const countdown = invasion ? `<span class="invasion-countdown ${defendable ? 'countdown-incoming' : 'countdown-outgoing'}" data-expires="${Date.parse(invasion.expires_at)}"><b>${defendable ? '!' : '⚔'}</b><span class="invasion-clock">${invasionSeconds(invasion)}</span><small>s</small></span>` : ''
+    const label = baseSeat && attackable ? `¡Hongo enemigo expuesto! Invadir por 3 esporas; si no lo defienden en 8 segundos, infectas el hongo y ganas` : baseSeat && defendable ? `¡Tu hongo está bajo ataque! Defiende por 2 esporas; quedan ${invasionSeconds(invasion)} segundos o perderás la partida` : baseSeat ? `${baseSeat === mySeat ? 'Tu hongo, inicio protegido de tu colonia' : 'Hongo rival, inicio de su colonia'}` : defendable ? `¡Te invaden! Defiende esta casilla por 2 esporas; quedan ${invasionSeconds(invasion)} segundos` : invasionLaunched ? `Has iniciado una invasión aquí; al rival le quedan ${invasionSeconds(invasion)} segundos para defender` : attackable ? 'Zona disputada: atacar por 3 esporas; el rival tiene 8 segundos para defender' : adjacent ? `Expandir tu micelio a esta casilla por 1 espora${nutrient ? ', reclamar el nutriente da 2 esporas extra' : ''}` : owner ? `${owner === mySeat ? 'Tu micelio, conectado a tu red' : 'Micelio rival'}, ${nutrient ? 'nutriente' : 'territorio'}` : `${nutrient ? 'Nutriente, al colonizar da 2 esporas' : 'Casilla vacía'}`
+    const title = adjacent ? 'Expandir · cuesta 1 espora' : attackable ? (baseSeat ? '¡Infectar hongo! · 3 esporas · defender en 8 s o perder' : 'Zona disputada · atacar cuesta 3 esporas · defender en 8 s') : defendable ? (baseSeat ? '¡DEFENDER EL HONGO! · 2 esporas · antes de 0' : 'Defender · cuesta 2 esporas · antes de 0') : label
     return `<button class="${classes}" data-x="${x}" data-y="${y}" role="gridcell" aria-label="${label}, columna ${String.fromCharCode(65 + x)}, fila ${y + 1}" title="${title}" ${(!adjacent && !attackable && !defendable) || busy ? 'disabled' : ''}>${content}${action}${countdown}</button>`
   }).join('')
+}
+
+function renderInvasionStatus(mySeat) {
+  const invasions = Object.entries(game.invasions || {})
+  const incoming = invasions.filter(([cell, invasion]) => Number(invasion.attacker) !== mySeat && Number(game.board?.[cell]) === mySeat)
+  const active = incoming.length ? incoming : invasions.filter(([, invasion]) => Number(invasion.attacker) === mySeat)
+  if (!active.length) return '<div class="invasion-status" id="invasion-status" hidden></div>'
+  const [cell, invasion] = active.sort((a, b) => Date.parse(a[1].expires_at) - Date.parse(b[1].expires_at))[0]
+  const isIncoming = incoming.length > 0
+  const [x, y] = cell.split(',').map(Number)
+  const coordinate = `${String.fromCharCode(65 + x)}${y + 1}`
+  const myBase = mySeat === 1 ? '1,4' : '7,4'
+  const enemyBase = mySeat === 1 ? '7,4' : '1,4'
+  const isBase = isIncoming ? cell === myBase : cell === enemyBase
+  const headline = isIncoming ? (isBase ? '¡TU HONGO ESTÁ BAJO ATAQUE!' : '¡TU MICELIO ESTÁ BAJO ATAQUE!') : (isBase ? '¡HONGO ENEMIGO INFECTADO!' : 'INVASIÓN EN CURSO')
+  const detail = isIncoming
+    ? isBase ? 'Defiéndelo por 2 esporas o perderás al llegar a 0.' : `Defiende ${coordinate} por 2 esporas antes de que termine el contador.`
+    : isBase ? 'El rival puede defender su hongo por 2 esporas; si el contador llega a 0, ganas.' : `El rival puede defender ${coordinate} por 2 esporas antes de que termine el contador.`
+  return `<div class="invasion-status ${isIncoming ? 'status-incoming' : 'status-outgoing'} ${isBase ? 'status-base' : ''}" id="invasion-status" role="status" aria-live="polite"><span class="invasion-status-icon">${isIncoming ? '!' : '⚔'}</span><span class="invasion-status-copy"><strong>${headline}</strong><small>${detail}${active.length > 1 ? ` · ${active.length} invasiones activas` : ''}</small></span><b class="invasion-status-clock" data-expires="${Date.parse(invasion.expires_at)}"><span class="invasion-clock">${invasionSeconds(invasion)}</span>s</b></div>`
 }
 
 function hasOwnedNeighbor(board, x, y, seat) {
@@ -212,13 +242,13 @@ async function claimCell(x, y) {
   const seat = Number(roomSession.seat)
   const invasion = game.invasions?.[key]
   const isDefense = owner === seat && Number(invasion?.attacker) !== seat && Boolean(invasion)
-  const isAttack = owner && owner !== seat && !invasion && !['1,4', '7,4'].includes(key)
+  const isAttack = owner && owner !== seat && !invasion
   if (busy || game.status !== 'playing' || (owner && !isAttack && !isDefense) || (!isDefense && !hasOwnedNeighbor(game.board, x, y, seat))) return
   const cost = isAttack ? 3 : isDefense ? 2 : 1
   if (getSpores(seat) < cost) return showToast(isAttack ? 'Lanzar una invasión cuesta 3 esporas.' : isDefense ? 'Defender el micelio cuesta 2 esporas.' : 'Necesitas una espora para expandirte.')
   busy = true
   const hint = document.querySelector('#action-hint')
-  if (hint) hint.textContent = isAttack ? 'Invasión en marcha: el rival tiene 8 segundos para defenderse.' : isDefense ? '¡Defensa exitosa! El micelio rival ha sido expulsado.' : 'El micelio está creciendo…'
+  if (hint) hint.textContent = isAttack && ['1,4', '7,4'].includes(key) ? '¡Hongo enemigo invadido! Si no lo defiende antes de 0, ganas.' : isAttack ? 'Zona disputada: el rival tiene 8 segundos para defenderse.' : isDefense ? '¡Defensa exitosa! El micelio invasor ha sido expulsado.' : 'El micelio está creciendo…'
   try {
     game = await rpc('micelio_claim_cell', { p_code: roomSession.code, p_key: roomSession.playerKey, p_x: x, p_y: y })
     renderGame()
@@ -355,11 +385,33 @@ function updateClock() {
   if (element) element.textContent = getSpores(Number(roomSession.seat))
   const income = document.querySelector('#spore-income')
   if (income) income.textContent = `+${getSporeIncome(Number(roomSession.seat))} esporas cada ${RESOURCE_INTERVAL}s · ${countOwnedNutrients(Number(roomSession.seat))} nutrientes bajo tu control`
-  document.querySelectorAll('.invasion-countdown').forEach((counter) => {
-    const seconds = Math.max(0, Math.ceil((Number(counter.dataset.expires) - Date.now()) / 1000))
-    counter.textContent = seconds
+  document.querySelectorAll('[data-expires]').forEach((timer) => {
+    const clock = timer.querySelector('.invasion-clock')
+    if (!clock) return
+    const seconds = Math.max(0, Math.ceil((Number(timer.dataset.expires) - Date.now()) / 1000))
+    clock.textContent = seconds
   })
+  void requestAiTurn()
   void resolveExpiredInvasions()
+}
+
+async function requestAiTurn() {
+  if (!roomSession || !game || game.mode !== 'ai' || game.status !== 'playing' || aiTickInFlight) return
+  const dueAt = Date.parse(game.ai_next_move_at || '')
+  if (!Number.isFinite(dueAt) || dueAt > Date.now()) return
+  aiTickInFlight = true
+  try {
+    const state = await rpc('micelio_tick_ai', { p_code: roomSession.code, p_key: roomSession.playerKey })
+    if (roomSession?.code !== state.code) return
+    if (JSON.stringify(state) !== JSON.stringify(game)) {
+      game = state
+      renderGame()
+    }
+  } catch (error) {
+    console.warn('No se pudo consultar el turno autónomo de la IA.', error)
+  } finally {
+    aiTickInFlight = false
+  }
 }
 
 async function resolveExpiredInvasions() {

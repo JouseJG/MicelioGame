@@ -10,11 +10,14 @@ create table if not exists public.micelio_rooms (
   winner integer check (winner in (1, 2)),
   created_at timestamptz not null default now(),
   mode text not null default 'human' check (mode in ('human', 'ai')),
-  invasions jsonb not null default '{}'::jsonb
+  invasions jsonb not null default '{}'::jsonb,
+  ai_next_move_at timestamptz
 );
 
 alter table public.micelio_rooms add column if not exists mode text not null default 'human';
 alter table public.micelio_rooms add column if not exists invasions jsonb not null default '{}'::jsonb;
+alter table public.micelio_rooms add column if not exists ai_next_move_at timestamptz;
+update public.micelio_rooms set ai_next_move_at = now() + interval '2 seconds' where mode = 'ai' and status = 'playing' and ai_next_move_at is null;
 
 -- Las claves privadas no forman parte del estado público que reciben los clientes.
 create table if not exists public.micelio_secrets (
@@ -52,6 +55,7 @@ returns jsonb language sql stable security definer set search_path = public, pg_
     'players', r.players,
     'board', r.board,
     'invasions', r.invasions,
+    'ai_next_move_at', r.ai_next_move_at,
     'spores', r.spores,
     'last_tick', r.last_tick,
     'winner', r.winner,
@@ -93,13 +97,14 @@ begin
     v_code := upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 6));
     exit when not exists (select 1 from public.micelio_rooms where code = v_code);
   end loop;
-  insert into public.micelio_rooms (code, status, mode, players, board)
+  insert into public.micelio_rooms (code, status, mode, players, board, ai_next_move_at)
   values (
     v_code,
     'playing',
     'ai',
     jsonb_build_object('1', jsonb_build_object('name', v_name), '2', jsonb_build_object('name', 'Espora IA')),
-    '{"1,4":1,"7,4":2}'::jsonb
+    '{"1,4":1,"7,4":2}'::jsonb,
+    now() + interval '2 seconds' + random() * interval '1 second'
   );
   insert into public.micelio_secrets (code, key_one) values (v_code, v_key);
   return jsonb_build_object('code', v_code, 'player_key', v_key, 'seat', 1, 'state', public.micelio_public_state(v_code));
@@ -161,11 +166,6 @@ declare
   v_defend boolean;
   v_cost integer;
   v_owner integer;
-  v_ai_x integer;
-  v_ai_y integer;
-  v_ai_cell text;
-  v_ai_priority double precision;
-  v_ai_capture boolean;
 begin
   if p_x not between 0 and 8 or p_y not between 0 and 8 then raise exception 'Casilla fuera del tablero.'; end if;
   select * into v_room from public.micelio_rooms where code = upper(trim(p_code)) for update;
@@ -186,6 +186,8 @@ begin
   end loop;
 
   select case
+    when v_board ->> '1,4' = '2' then 2
+    when v_board ->> '7,4' = '1' then 1
     when count(*) filter (where value = '1') >= 18 then 1
     when count(*) filter (where value = '2') >= 18 then 2
     else null
@@ -201,7 +203,7 @@ begin
   v_nutrient := v_cell = any(v_nutrients);
   v_owner := nullif(v_board ->> v_cell, '')::integer;
   v_defend := coalesce(v_owner = v_seat and (v_invasions -> v_cell ->> 'attacker')::integer = 3 - v_seat, false);
-  v_attack := coalesce(v_owner = 3 - v_seat and not (v_invasions ? v_cell) and v_cell not in ('1,4','7,4'), false);
+  v_attack := coalesce(v_owner = 3 - v_seat and not (v_invasions ? v_cell), false);
   if v_owner is not null and not v_defend and not v_attack then raise exception 'Esa casilla no se puede atacar ahora.'; end if;
   v_adjacent := coalesce(
     v_board -> ((p_x - 1)::text || ',' || p_y::text) = to_jsonb(v_seat) or
@@ -239,18 +241,88 @@ begin
     v_board := v_board || jsonb_build_object(v_cell, v_seat);
   end if;
   select count(*) into v_score from jsonb_each_text(v_board) as cell(key, value) where value = v_seat::text;
-  v_winner := case when v_score >= 18 then v_seat else null end;
+  v_winner := case
+    when v_board ->> '1,4' = '2' then 2
+    when v_board ->> '7,4' = '1' then 1
+    when v_score >= 18 then v_seat
+    else null
+  end;
 
-  -- En partidas IA, el bot juega como respuesta en la misma transacción.
-  if v_room.mode = 'ai' and v_attack and v_seat = 1 and v_spores[2] >= 2 then
-    -- La IA defiende al instante si el jugador invade su territorio.
+  update public.micelio_rooms set
+    board = v_board,
+    invasions = v_invasions,
+    spores = jsonb_build_object('1', v_spores[1], '2', v_spores[2]),
+    last_tick = v_room.last_tick + make_interval(secs => v_ticks * 5),
+    status = case when v_winner is not null then 'finished' else status end,
+    winner = v_winner
+  where code = v_room.code;
+  return public.micelio_public_state(v_room.code);
+end
+$$;
+
+-- La IA avanza con su propio reloj, no como respuesta al clic del jugador.
+create or replace function public.micelio_tick_ai(p_code text, p_key text)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_room public.micelio_rooms%rowtype;
+  v_secrets public.micelio_secrets%rowtype;
+  v_nutrients text[] := array['4,1','2,2','6,2','3,3','5,3','2,4','3,4','4,3','4,4','4,5','5,4','6,4','3,5','5,5','2,6','6,6','4,7'];
+  v_board jsonb;
+  v_invasions jsonb;
+  v_spores integer[];
+  v_ticks integer;
+  v_income_one integer;
+  v_income_two integer;
+  v_x integer;
+  v_y integer;
+  v_cell text;
+  v_capture boolean;
+  v_nutrient boolean;
+  v_winner integer;
+begin
+  select * into v_room from public.micelio_rooms where code = upper(trim(p_code)) for update;
+  if not found then raise exception 'No existe una partida.'; end if;
+  select * into v_secrets from public.micelio_secrets where code = v_room.code;
+  if p_key is distinct from v_secrets.key_one then raise exception 'No tienes permiso para avanzar esta partida.'; end if;
+  if v_room.mode <> 'ai' or v_room.status <> 'playing' or v_room.ai_next_move_at > now() then
+    return public.micelio_public_state(v_room.code);
+  end if;
+
+  v_board := v_room.board;
+  v_invasions := coalesce(v_room.invasions, '{}'::jsonb);
+  -- Resolver invasiones vencidas antes de que la IA elija su siguiente movimiento.
+  for v_cell in select key from jsonb_each(v_invasions)
+    where (value ->> 'expires_at')::timestamptz <= now()
+  loop
+    v_board := v_board || jsonb_build_object(v_cell, (v_invasions -> v_cell ->> 'attacker')::integer);
     v_invasions := v_invasions - v_cell;
+  end loop;
+
+  v_ticks := greatest(0, floor(extract(epoch from (now() - v_room.last_tick)) / 5)::integer);
+  select 1 + count(*) filter (where value = '1' and key = any(v_nutrients)),
+         1 + count(*) filter (where value = '2' and key = any(v_nutrients))
+    into v_income_one, v_income_two
+    from jsonb_each_text(v_board) as owned(key, value);
+  v_spores := array[
+    least(10, (v_room.spores ->> '1')::integer + v_ticks * v_income_one),
+    least(10, (v_room.spores ->> '2')::integer + v_ticks * v_income_two)
+  ];
+
+  -- Si la IA está siendo invadida, decide defender en su propio turno.
+  select key into v_cell from jsonb_each(v_invasions)
+    where (value ->> 'attacker')::integer = 1
+      and v_board ->> key = '2'
+    order by (value ->> 'expires_at')::timestamptz
+    limit 1;
+  if v_cell is not null and v_spores[2] >= 2 then
     v_spores[2] := v_spores[2] - 2;
-  elsif v_room.mode = 'ai' and v_winner is null and v_seat = 1 and not v_attack and not v_defend and v_spores[2] > 0 then
-    select candidate.x, candidate.y into v_ai_x, v_ai_y
+    v_invasions := v_invasions - v_cell;
+  else
+    select candidate.x, candidate.y into v_x, v_y
     from (
       select x, y,
         (case
+          when (x::text || ',' || y::text) = '1,4' then 220
           when v_board ->> (x::text || ',' || y::text) = '1'
             and (x::text || ',' || y::text) = any(v_nutrients) then 150
           when v_board ->> (x::text || ',' || y::text) = '1' then 50
@@ -261,11 +333,9 @@ begin
       cross join generate_series(0, 8) as ys(y)
       where (
           not (v_board ? (x::text || ',' || y::text))
-          or (
-            v_spores[2] >= 3
+          or (v_spores[2] >= 3
             and v_board ->> (x::text || ',' || y::text) = '1'
-            and (x::text || ',' || y::text) not in ('1,4','7,4')
-          )
+            and not (v_invasions ? (x::text || ',' || y::text)))
         )
         and (
           v_board -> ((x - 1)::text || ',' || y::text) = '2'::jsonb or
@@ -277,33 +347,39 @@ begin
     order by candidate.priority desc
     limit 1;
 
-    if v_ai_x is not null then
-      v_ai_cell := v_ai_x::text || ',' || v_ai_y::text;
-      v_ai_capture := v_board ->> v_ai_cell = '1';
-      v_nutrient := v_ai_cell = any(v_nutrients);
-      if v_ai_capture then
+    if v_x is not null then
+      v_cell := v_x::text || ',' || v_y::text;
+      v_capture := v_board ->> v_cell = '1';
+      v_nutrient := v_cell = any(v_nutrients);
+      if v_capture then
         v_spores[2] := v_spores[2] - 3;
-        v_invasions := v_invasions || jsonb_build_object(v_ai_cell, jsonb_build_object(
-          'attacker', 2,
-          'expires_at', (now() + interval '8 seconds')
+        v_invasions := v_invasions || jsonb_build_object(v_cell, jsonb_build_object(
+          'attacker', 2, 'expires_at', now() + interval '8 seconds'
         ));
       else
         v_spores[2] := v_spores[2] - 1;
         if v_nutrient then v_spores[2] := least(10, v_spores[2] + 2); end if;
-        v_board := v_board || jsonb_build_object(v_ai_cell, 2);
+        v_board := v_board || jsonb_build_object(v_cell, 2);
       end if;
-      select count(*) into v_score from jsonb_each_text(v_board) as cell(key, value) where value = '2';
-      if v_score >= 18 then v_winner := 2; end if;
     end if;
   end if;
 
+  select case
+    when v_board ->> '1,4' = '2' then 2
+    when v_board ->> '7,4' = '1' then 1
+    when count(*) filter (where value = '1') >= 18 then 1
+    when count(*) filter (where value = '2') >= 18 then 2
+    else null
+  end into v_winner
+  from jsonb_each_text(v_board);
   update public.micelio_rooms set
     board = v_board,
     invasions = v_invasions,
     spores = jsonb_build_object('1', v_spores[1], '2', v_spores[2]),
     last_tick = v_room.last_tick + make_interval(secs => v_ticks * 5),
-    status = case when v_winner is not null then 'finished' else status end,
-    winner = v_winner
+    ai_next_move_at = now() + interval '4 seconds' + random() * interval '3 seconds',
+    winner = v_winner,
+    status = case when v_winner is not null then 'finished' else status end
   where code = v_room.code;
   return public.micelio_public_state(v_room.code);
 end
@@ -334,6 +410,8 @@ begin
   end loop;
   if not v_changed then return public.micelio_public_state(v_room.code); end if;
   select case
+    when v_board ->> '1,4' = '2' then 2
+    when v_board ->> '7,4' = '1' then 1
     when count(*) filter (where value = '1') >= 18 then 1
     when count(*) filter (where value = '2') >= 18 then 2
     else null
@@ -355,12 +433,14 @@ revoke all on function public.micelio_create_ai_room(text) from public;
 revoke all on function public.micelio_join_room(text, text) from public;
 revoke all on function public.micelio_get_game(text) from public;
 revoke all on function public.micelio_claim_cell(text, text, integer, integer) from public;
+revoke all on function public.micelio_tick_ai(text, text) from public;
 revoke all on function public.micelio_resolve_invasions(text) from public;
 grant execute on function public.micelio_create_room(text) to anon, authenticated;
 grant execute on function public.micelio_create_ai_room(text) to anon, authenticated;
 grant execute on function public.micelio_join_room(text, text) to anon, authenticated;
 grant execute on function public.micelio_get_game(text) to anon, authenticated;
 grant execute on function public.micelio_claim_cell(text, text, integer, integer) to anon, authenticated;
+grant execute on function public.micelio_tick_ai(text, text) to anon, authenticated;
 grant execute on function public.micelio_resolve_invasions(text) to anon, authenticated;
 
 -- Recarga el catálogo RPC de PostgREST después de instalar las funciones.
